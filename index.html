@@ -1,1 +1,315 @@
+import React, { useState, useEffect } from 'react';
+import { INITIAL_CITY, INITIAL_MARKET, INITIAL_PLAYERS, SPONSORS } from './data/initialData';
+import { GameState, Player, Sponsor } from './types/game';
+import { Stadium3D } from './components/Stadium3D';
+import { TransferMarket } from './components/TransferMarket';
+import { SponsorPanel } from './components/SponsorPanel';
+import { simulateMatch } from './utils/simulation';
+import { Coins, Users, Calendar, Play, Building2, UserMinus, RotateCcw } from 'lucide-react';
 
+const STORAGE_KEY = 'football_club_tycoon_3d_save';
+
+const createInitialState = (): GameState => ({
+  clubName: 'FC 信州アルプス',
+  funds: 1000,
+  fans: 3200,
+  week: 1,
+  season: 1,
+  players: INITIAL_PLAYERS,
+  transferMarket: INITIAL_MARKET,
+  city: INITIAL_CITY,
+  activeSponsor: null,
+  sponsorWeeksLeft: 0,
+  matchHistory: [],
+});
+
+export function App() {
+  const [game, setGame] = useState<GameState>(() => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved ? JSON.parse(saved) : createInitialState();
+  });
+
+  const [tab, setTab] = useState<'city' | 'transfer' | 'sponsor'>('city');
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(game));
+  }, [game]);
+
+  const stadiumLevel = game.city.find((t) => t.type === 'stadium')?.level || 1;
+  const commercialLevel = game.city.find((t) => t.type === 'commercial')?.level || 1;
+
+  const handleUpgrade = (tileId: string) => {
+    setGame((prev) => {
+      const target = prev.city.find((t) => t.id === tileId);
+      if (!target || prev.funds < target.upgradeCost) return prev;
+      return {
+        ...prev,
+        funds: prev.funds - target.upgradeCost,
+        fans: prev.fans + target.appealBonus * 10,
+        city: prev.city.map((t) =>
+          t.id === tileId
+            ? {
+                ...t,
+                level: t.level + 1,
+                incomePerWeek: Math.floor(t.incomePerWeek * 1.4) + 5,
+                upgradeCost: Math.floor(t.upgradeCost * 1.5),
+              }
+            : t
+        ),
+      };
+    });
+  };
+
+  const handleBuyPlayer = (player: Player) => {
+    setGame((prev) => {
+      if (prev.funds < player.value) return prev;
+      return {
+        ...prev,
+        funds: prev.funds - player.value,
+        players: [...prev.players, player],
+        transferMarket: prev.transferMarket.filter((m) => m.id !== player.id),
+      };
+    });
+  };
+
+  const handleSellPlayer = (player: Player) => {
+    setGame((prev) => {
+      if (prev.players.length <= 4) return prev;
+      return {
+        ...prev,
+        funds: prev.funds + Math.floor(player.value * 0.8),
+        players: prev.players.filter((p) => p.id !== player.id),
+      };
+    });
+  };
+
+  const handleSignSponsor = (sponsor: Sponsor) => {
+    setGame((prev) => ({
+      ...prev,
+      funds: prev.funds + sponsor.signingBonus,
+      activeSponsor: sponsor,
+      sponsorWeeksLeft: sponsor.contractWeeks,
+    }));
+  };
+
+  const handleNextWeek = () => {
+    setGame((prev) => {
+      const result = simulateMatch(prev.week, prev.players, prev.city, prev.fans);
+      const cityIncome = prev.city.reduce((acc, t) => acc + t.incomePerWeek, 0);
+      const sponsorIncome = prev.activeSponsor ? prev.activeSponsor.weeklyIncome : 0;
+      const totalSalary = prev.players.reduce((acc, p) => acc + p.salary, 0);
+      const fanGrowth =
+        result.homeScore > result.awayScore ? 500 : result.homeScore === result.awayScore ? 150 : -50;
+
+      const trainingLevel = prev.city.find((t) => t.type === 'training')?.level || 1;
+      const updatedPlayers = prev.players.map((p) => ({
+        ...p,
+        rating: Math.min(99, p.rating + (Math.random() < 0.25 * trainingLevel ? 1 : 0)),
+      }));
+
+      const nextWeeksLeft = prev.sponsorWeeksLeft > 0 ? prev.sponsorWeeksLeft - 1 : 0;
+
+      return {
+        ...prev,
+        week: prev.week + 1,
+        funds: prev.funds + result.ticketRevenue + cityIncome + sponsorIncome - totalSalary,
+        fans: Math.max(500, prev.fans + fanGrowth),
+        players: updatedPlayers,
+        activeSponsor: nextWeeksLeft === 0 ? null : prev.activeSponsor,
+        sponsorWeeksLeft: nextWeeksLeft,
+        matchHistory: [result, ...prev.matchHistory].slice(0, 5),
+      };
+    });
+  };
+
+  const handleReset = () => {
+    if (confirm('セーブデータを初期化しますか？')) {
+      localStorage.removeItem(STORAGE_KEY);
+      setGame(createInitialState());
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-900 text-slate-100 p-4 md:p-6 font-sans">
+      <div className="max-w-6xl mx-auto space-y-5">
+        {/* ヘッダー */}
+        <header className="bg-slate-800 p-4 rounded-2xl border border-slate-700 flex flex-wrap justify-between items-center gap-4 shadow-lg">
+          <div>
+            <h1 className="text-xl md:text-2xl font-extrabold text-emerald-400">{game.clubName}</h1>
+            <p className="text-xs text-slate-400">3D Football Club Tycoon</p>
+          </div>
+          <div className="flex flex-wrap gap-5 text-sm font-bold">
+            <div className="flex items-center gap-1.5 text-yellow-400">
+              <Coins className="w-4 h-4" /> {game.funds.toLocaleString()}万
+            </div>
+            <div className="flex items-center gap-1.5 text-sky-400">
+              <Users className="w-4 h-4" /> {game.fans.toLocaleString()}人
+            </div>
+            <div className="flex items-center gap-1.5 text-emerald-300">
+              <Calendar className="w-4 h-4" /> {game.season}年目 第{game.week}週
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleReset}
+              title="データ初期化"
+              className="p-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-300 transition cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+            <button
+              onClick={handleNextWeek}
+              className="flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-5 py-2.5 rounded-xl transition shadow-md cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current" /> 次週へ進める
+            </button>
+          </div>
+        </header>
+
+        {/* 3Dスタジアムビュー */}
+        <Stadium3D stadiumLevel={stadiumLevel} commercialLevel={commercialLevel} />
+
+        {/* タブ切り替え */}
+        <div className="flex gap-2">
+          <button
+            onClick={() => setTab('city')}
+            className={`px-4 py-2 rounded-xl text-sm font-bold transition cursor-pointer ${
+              tab === 'city' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            街づくり & 試合結果
+          </button>
+          <button
+            onClick={() => setTab('transfer')}
+            className={`px-4 py-2 rounded-xl text-sm font-bold transition cursor-pointer ${
+              tab === 'transfer' ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            移籍市場
+          </button>
+          <button
+            onClick={() => setTab('sponsor')}
+            className={`px-4 py-2 rounded-xl text-sm font-bold transition cursor-pointer ${
+              tab === 'sponsor' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            スポンサー契約
+          </button>
+        </div>
+
+        {/* コンテンツエリア */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2 space-y-5">
+            {tab === 'city' && (
+              <>
+                <div className="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                  <h2 className="text-lg font-bold mb-3 flex items-center gap-2">
+                    <Building2 className="w-5 h-5 text-emerald-400" /> 施設開発
+                  </h2>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                    {game.city.map((tile) => {
+                      const canAfford = game.funds >= tile.upgradeCost;
+                      return (
+                        <button
+                          key={tile.id}
+                          onClick={() => handleUpgrade(tile.id)}
+                          disabled={!canAfford}
+                          className={`p-3 rounded-xl text-left border transition ${
+                            canAfford
+                              ? 'bg-slate-900 border-emerald-500/40 hover:border-emerald-400 cursor-pointer'
+                              : 'bg-slate-900/50 border-slate-700 opacity-60 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="flex justify-between text-xs font-bold mb-1">
+                            <span className="text-emerald-300">{tile.name}</span>
+                            <span>Lv.{tile.level}</span>
+                          </div>
+                          <div className="text-xs text-slate-400">収入: +{tile.incomePerWeek}万/週</div>
+                          <div className="text-xs font-bold text-amber-300 mt-1">拡張: {tile.upgradeCost}万</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                  <h2 className="text-lg font-bold mb-3">最近の試合結果</h2>
+                  {game.matchHistory.length === 0 ? (
+                    <p className="text-sm text-slate-400">まだ試合を行っていません。</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {game.matchHistory.map((m, idx) => (
+                        <div key={idx} className="flex justify-between items-center bg-slate-900/70 p-3 rounded-xl text-sm">
+                          <span className="text-slate-400">第{m.week}週</span>
+                          <span className="font-bold">vs {m.opponent}</span>
+                          <span className="font-mono font-bold text-emerald-400">
+                            {m.homeScore} - {m.awayScore}
+                          </span>
+                          <span className="text-xs text-slate-300">
+                            {m.attendance.toLocaleString()}人 (+{m.ticketRevenue}万)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {tab === 'transfer' && (
+              <TransferMarket market={game.transferMarket} funds={game.funds} onBuy={handleBuyPlayer} />
+            )}
+
+            {tab === 'sponsor' && (
+              <SponsorPanel
+                sponsors={SPONSORS}
+                activeSponsor={game.activeSponsor}
+                weeksLeft={game.sponsorWeeksLeft}
+                fans={game.fans}
+                onSign={handleSignSponsor}
+              />
+            )}
+          </div>
+
+          {/* 所属選手リスト（右サイドバー） */}
+          <div className="bg-slate-800 p-5 rounded-2xl border border-slate-700 h-fit">
+            <h2 className="text-lg font-bold mb-3">所属選手 ({game.players.length}名)</h2>
+            <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+              {game.players.map((p) => (
+                <div
+                  key={p.id}
+                  className="bg-slate-900/70 p-3 rounded-xl flex justify-between items-center border border-slate-700/50"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-emerald-300">
+                        {p.position}
+                      </span>
+                      <span className="font-bold text-sm">{p.name}</span>
+                    </div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      {p.age}歳 / 週給 {p.salary}万
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-lg font-black text-amber-400">{p.rating}</span>
+                    <button
+                      onClick={() => handleSellPlayer(p)}
+                      disabled={game.players.length <= 4}
+                      title="売却（市場価値の80%）"
+                      className="p-1.5 rounded-lg bg-rose-500/20 text-rose-400 hover:bg-rose-500/30 disabled:opacity-30 cursor-pointer"
+                    >
+                      <UserMinus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default App;
